@@ -38,6 +38,31 @@ type Event struct {
 // Handler takes one event. Returning an error has the event delivered again later.
 type Handler func(ctx context.Context, event Event) error
 
+const (
+	// handleTimeout is the longest one event may take.
+	handleTimeout = 2 * time.Minute
+	// ackWait is longer than the longest handling (one message is fetched at a time), so an
+	// event is not delivered a second time while it is still being handled.
+	ackWait = handleTimeout + time.Minute
+	// An event that could not be handled is delivered again after retryFirst, then after
+	// twice as long each time, up to retryMax, for maxDeliver deliveries: about 16 hours, so an
+	// outage of the index or of likho-transcription only delays the events. An event that still
+	// fails then (one for a transcript since deleted, say) is given up, with an error in the log.
+	retryFirst = 10 * time.Second
+	retryMax   = 10 * time.Minute
+	maxDeliver = 100
+)
+
+// retryDelay is how long to wait before the next delivery of a message already delivered
+// `delivered` times.
+func retryDelay(delivered uint64) time.Duration {
+	delay := retryFirst
+	for i := uint64(1); i < delivered && delay < retryMax; i++ {
+		delay *= 2
+	}
+	return min(delay, retryMax)
+}
+
 // Bus is the connection to the event bus.
 type Bus struct {
 	conn *nats.Conn
@@ -102,8 +127,8 @@ func (b *Bus) Take(ctx context.Context, stream, subject, group string, handle Ha
 		Durable:       name,
 		FilterSubject: subject,
 		AckPolicy:     jetstream.AckExplicitPolicy,
-		AckWait:       30 * time.Second,
-		MaxDeliver:    5,
+		AckWait:       ackWait,
+		MaxDeliver:    maxDeliver, // retryDelay spaces the attempts out
 		DeliverPolicy: jetstream.DeliverAllPolicy,
 	})
 	if err != nil {
@@ -116,11 +141,23 @@ func (b *Bus) Take(ctx context.Context, stream, subject, group string, handle Ha
 			_ = msg.Term()
 			return
 		}
-		handleCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		handleCtx, cancel := context.WithTimeout(context.Background(), handleTimeout)
 		defer cancel()
 		if err := handle(handleCtx, event); err != nil {
-			log.Warn("event not handled, will retry", "type", event.Type, "id", event.ID, "error", err)
-			_ = msg.NakWithDelay(10 * time.Second)
+			delivered := uint64(1)
+			if meta, metaErr := msg.Metadata(); metaErr == nil {
+				delivered = meta.NumDelivered
+			}
+			if delivered >= maxDeliver {
+				log.Error("giving up on an event that could not be handled", "type", event.Type, "id", event.ID,
+					"delivered", delivered, "error", err)
+				_ = msg.Term()
+				return
+			}
+			delay := retryDelay(delivered)
+			log.Warn("event not handled, will retry", "type", event.Type, "id", event.ID,
+				"delivered", delivered, "retry_in", delay.String(), "error", err)
+			_ = msg.NakWithDelay(delay)
 			return
 		}
 		_ = msg.Ack()
