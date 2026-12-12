@@ -252,7 +252,21 @@ func (ix *Index) Replace(ctx context.Context, recordingID string, lines []Line) 
 	if err != nil {
 		return fmt.Errorf("meilisearch: add lines of %s: %w", recordingID, err)
 	}
-	return ix.wait(ctx, task.TaskUID)
+	if err := ix.wait(ctx, task.TaskUID); err != nil {
+		return err
+	}
+	// Facts stored while the lines were being added (PutFacts runs on another consumer) found no
+	// lines to patch; read them again now that the lines are there. PutFacts stores the facts
+	// before it looks for lines, and this looks for facts after storing the lines, so between the
+	// two of them the lines always end with the latest facts.
+	latest, knownNow, err := ix.GetFacts(ctx, recordingID)
+	if err != nil {
+		return err
+	}
+	if knownNow && (!known || latest != facts) {
+		return ix.applyFacts(ctx, latest)
+	}
+	return nil
 }
 
 // DeleteRecording forgets every line of a recording, and its facts.

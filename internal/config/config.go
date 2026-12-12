@@ -37,6 +37,11 @@ type Config struct {
 	ConsumerGroup string
 	// ConsumersEnabled is false for an instance that only answers searches.
 	ConsumersEnabled bool
+	// ConsumersSince is where a consumer group that does not exist yet starts reading: zero (the
+	// default) is every event the streams still hold. Tests start at their own start, so the
+	// history of a shared stack is not replayed ahead of the events they publish. Not read from
+	// the environment.
+	ConsumersSince time.Time
 	// MaxHits is the most lines one search may page through (Meilisearch's maxTotalHits).
 	MaxHits int
 }

@@ -142,7 +142,7 @@ func (a *App) Run(ctx context.Context) error {
 	go serve(a.grpcServer, a.grpcListener)
 
 	if a.cfg.ConsumersEnabled {
-		if err := a.indexer.Listen(ctx, a.bus, a.cfg.ConsumerGroup); err != nil {
+		if err := a.indexer.Listen(ctx, a.bus, a.cfg.ConsumerGroup, a.cfg.ConsumersSince); err != nil {
 			return err
 		}
 	}

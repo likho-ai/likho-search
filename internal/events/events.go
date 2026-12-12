@@ -121,16 +121,22 @@ func (b *Bus) Connected() bool { return b.conn.IsConnected() }
 
 // Take starts a durable consumer named <group>-<last part of the subject> on the stream and
 // hands every event on the subject to handle, one at a time, acknowledging the ones it took.
-func (b *Bus) Take(ctx context.Context, stream, subject, group string, handle Handler, log *slog.Logger) error {
+// A consumer that does not exist yet starts at the first event stored at or after since; a zero
+// since starts at the first event the stream holds.
+func (b *Bus) Take(ctx context.Context, stream, subject, group string, since time.Time, handle Handler, log *slog.Logger) error {
 	name := group + "-" + subject[strings.LastIndex(subject, ".")+1:]
-	consumer, err := b.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
+	config := jetstream.ConsumerConfig{
 		Durable:       name,
 		FilterSubject: subject,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       ackWait,
 		MaxDeliver:    maxDeliver, // retryDelay spaces the attempts out
 		DeliverPolicy: jetstream.DeliverAllPolicy,
-	})
+	}
+	if !since.IsZero() {
+		config.DeliverPolicy, config.OptStartTime = jetstream.DeliverByStartTimePolicy, &since
+	}
+	consumer, err := b.js.CreateOrUpdateConsumer(ctx, stream, config)
 	if err != nil {
 		return fmt.Errorf("event bus: consumer %s: %w", name, err)
 	}
