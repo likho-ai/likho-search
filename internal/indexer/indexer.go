@@ -152,8 +152,9 @@ func (in *Indexer) Update(ctx context.Context, facts index.Facts) error {
 	return nil
 }
 
-// Listen takes the four events from the bus.
-func (in *Indexer) Listen(ctx context.Context, bus *events.Bus, group string) error {
+// Listen takes the four events from the bus. A group that is new starts at since (zero: the start
+// of the streams).
+func (in *Indexer) Listen(ctx context.Context, bus *events.Bus, group string, since time.Time) error {
 	byTranscript := func(ctx context.Context, event events.Event) error {
 		var data struct {
 			TranscriptID string `json:"transcript_id"`
@@ -178,7 +179,7 @@ func (in *Indexer) Listen(ctx context.Context, bus *events.Bus, group string) er
 		in.log.Info("forgot the lines of a deleted recording", "recording", data.RecordingID)
 		return nil
 	}
-	if err := bus.Take(ctx, events.StreamEvents, events.CompletedSubject, group, byTranscript, in.log); err != nil {
+	if err := bus.Take(ctx, events.StreamEvents, events.CompletedSubject, group, since, byTranscript, in.log); err != nil {
 		return err
 	}
 	updated := func(ctx context.Context, event events.Event) error {
@@ -188,11 +189,11 @@ func (in *Indexer) Listen(ctx context.Context, bus *events.Bus, group string) er
 		}
 		return in.Update(ctx, facts)
 	}
-	if err := bus.Take(ctx, events.StreamKeep, events.CorrectedSubject, group, byTranscript, in.log); err != nil {
+	if err := bus.Take(ctx, events.StreamKeep, events.CorrectedSubject, group, since, byTranscript, in.log); err != nil {
 		return err
 	}
-	if err := bus.Take(ctx, events.StreamEvents, events.RecordingUpdatedSubject, group, updated, in.log); err != nil {
+	if err := bus.Take(ctx, events.StreamEvents, events.RecordingUpdatedSubject, group, since, updated, in.log); err != nil {
 		return err
 	}
-	return bus.Take(ctx, events.StreamEvents, events.RecordingDeletedSubject, group, deleted, in.log)
+	return bus.Take(ctx, events.StreamEvents, events.RecordingDeletedSubject, group, since, deleted, in.log)
 }

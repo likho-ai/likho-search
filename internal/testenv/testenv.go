@@ -31,6 +31,10 @@ func Config(t *testing.T) config.Config {
 	cfg.HTTPPort, cfg.GRPCPort = 0, 0
 	cfg.IndexName = "test_" + suffix
 	cfg.ConsumerGroup = "likho-search-test-" + suffix
+	// The consumers start at this test, not at the start of the streams: on a stack in use the
+	// streams hold every earlier event, and replaying them first can take longer than a test
+	// waits. A minute back, in case the clock of the NATS server is behind this one.
+	cfg.ConsumersSince = time.Now().Add(-time.Minute)
 	return cfg
 }
 
